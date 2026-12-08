@@ -103,11 +103,10 @@ scripts/package-ipa.sh build dist/Blender.ipa
 
 ## Credits and license
 
-- [Blender](https://www.blender.org), by the Blender Foundation and its contributors.
-- The iOS port of Blender (the iOS platform layer and the iOS libraries) by the
-  Blender developers working on Apple platforms, from the
-  [blender-ios](https://github.com/salmazov/blender-ios) source tree.
+- [Blender](https://www.blender.org), including its iOS version and its ready-made
+  iOS libraries, by the Blender Foundation and the Blender authors.
 
 Blender is free software under the GNU General Public License, version 3 or later.
 This repository and the app are under the same license: see [LICENSE](LICENSE).
-The source code of every build is the commit named in its release notes.
+The Blender source code the app is built from is on the
+[source release](../../releases/tag/source) of this repository.
