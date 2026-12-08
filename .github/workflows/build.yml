@@ -1,9 +1,9 @@
 # Builds Blender for iPhone and iPad on GitHub's Mac machines, and posts Blender.ipa (not
 # signed: it is signed while installing it, see README) on the "latest" release.
 #
-# Source: Blender's iOS port, pinned below; libraries: Blender's prebuilt iOS ones. It runs on
-# an Intel Mac (see scripts/intel-host-libs.sh). The build takes a few hours; a cache of
-# compiled files (ccache) makes the next ones faster.
+# Source: this repository's copy of Blender's source (see scripts/get-source.sh); libraries:
+# Blender's prebuilt iOS ones. It runs on an Intel Mac (see scripts/intel-host-libs.sh).
+# The build takes a few hours; a cache of compiled files (ccache) makes the next ones faster.
 name: Build Blender for iOS
 
 on:
@@ -20,9 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLENDER_REPO: https://github.com/salmazov/blender-ios.git
-  BLENDER_BRANCH: ios-new
-  BLENDER_REF: 2bc556e58e82eb3a801895f2cb1881c0267e5cd5
   BUNDLE_ID: io.github.reiayanami0.blender
   SRC: ${{ github.workspace }}/blender
   BUILD: ${{ github.workspace }}/build
@@ -93,8 +90,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-${{ env.BLENDER_REF }}-${{ github.run_id }}
-          restore-keys: ccache-${{ env.BLENDER_REF }}-
+          key: ccache-${{ hashFiles('scripts/source.sha256') }}-${{ github.run_id }}
+          restore-keys: ccache-
 
       - name: Configure
         run: |
@@ -162,7 +159,7 @@ jobs:
         if: always()
         with:
           path: .ccache
-          key: ccache-${{ env.BLENDER_REF }}-${{ github.run_id }}
+          key: ccache-${{ hashFiles('scripts/source.sha256') }}-${{ github.run_id }}
 
       - name: Make Blender.ipa
         run: bash scripts/package-ipa.sh "$BUILD" dist/Blender.ipa
