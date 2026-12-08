@@ -1,0 +1,91 @@
+diff --git a/intern/ghost/intern/GHOST_SystemIOS.mm b/intern/ghost/intern/GHOST_SystemIOS.mm
+index 95d6676..bf65b0e 100644
+--- a/intern/ghost/intern/GHOST_SystemIOS.mm
++++ b/intern/ghost/intern/GHOST_SystemIOS.mm
+@@ -25,6 +25,9 @@
+ 
+ #include <time.h>
+ #include <os/proc.h>
++#include <mach/mach.h>
++#include <stdio.h>
++#include <sys/stat.h>
+ 
+ #include "GHOST_FilePickerIOS.hh"
+ 
+@@ -37,6 +40,60 @@
+ 
+ #pragma mark -
+ 
++/**
++ * Appends a line to Documents/Blender-memory.txt (visible in the Files app) with how much memory
++ * the app uses and how much iOS still lets it use: their sum is the limit at which iOS stops the
++ * app. About 3 GB means the increased memory limit entitlement is not in effect.
++ */
++static void ios_memory_log(const char *event)
++{
++  @autoreleasepool {
++    NSString *documents = NSSearchPathForDirectoriesInDomains(
++                              NSDocumentDirectory, NSUserDomainMask, YES)
++                              .firstObject;
++    if (documents == nil) {
++      return;
++    }
++    const char *path = [[documents stringByAppendingPathComponent:@"Blender-memory.txt"]
++        fileSystemRepresentation];
++
++    struct stat st;
++    const bool too_long = stat(path, &st) == 0 && st.st_size > 64 * 1024;
++    FILE *fp = fopen(path, too_long ? "w" : "a");
++    if (fp == nullptr) {
++      return;
++    }
++
++    task_vm_info_data_t vm_info = {};
++    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
++    const double used_mb = task_info(mach_task_self(),
++                                     TASK_VM_INFO,
++                                     (task_info_t)&vm_info,
++                                     &count) == KERN_SUCCESS ?
++                               (double)vm_info.phys_footprint / (1024.0 * 1024.0) :
++                               -1.0;
++    double available_mb = -1.0;
++    if (@available(iOS 13.0, *)) {
++      available_mb = (double)os_proc_available_memory() / (1024.0 * 1024.0);
++    }
++    const double device_mb = (double)[NSProcessInfo processInfo].physicalMemory /
++                             (1024.0 * 1024.0);
++
++    char date[32];
++    const time_t now = time(nullptr);
++    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", localtime(&now));
++    fprintf(fp,
++            "%s  %s: uses %.0f MB, iOS allows %.0f MB more, limit %.0f MB (device %.0f MB)\n",
++            date,
++            event,
++            used_mb,
++            available_mb,
++            used_mb + available_mb,
++            device_mb);
++    fclose(fp);
++  }
++}
++
+ namespace blender {
+ struct bContext;
+ }
+@@ -66,6 +123,7 @@ int main_ios_callback(int argc, const char **argv);
+ - (BOOL)application:(UIApplication *)application
+     didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
+ {
++  ios_memory_log("start");
+   main_ios_callback(argc, argv);
+ 
+   return YES;
+@@ -132,6 +190,7 @@ int main_ios_callback(int argc, const char **argv);
+ 
+   NSLog(@"Blender: iOS memory warning! Available: %.0f MB",
+         (double)available / (1024.0 * 1024.0));
++  ios_memory_log("memory warning");
+ 
+   /* Force an autosave in case iOS kills us next. */
+   if (C) {
