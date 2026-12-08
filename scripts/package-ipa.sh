@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Puts the built Blender.app in an unsigned .ipa, after checking that it is complete.
-#   scripts/package-ipa.sh <build folder> <output .ipa>
+# Puts the built Blender.app in an .ipa, after checking that it is complete.
+#   scripts/package-ipa.sh <build folder> <output .ipa> [entitlements .plist]
 #
 # iOS installs only signed apps: the .ipa is signed while installing it (Sideloadly,
-# AltStore…), which signs the app and everything inside it.
+# AltStore…), which signs the app and everything inside it. With an entitlements file,
+# the app gets a temporary "ad-hoc" signature that carries them, so the signing tools see
+# what the app asks for (Blender asks iOS for more memory).
 set -euo pipefail
 
 build="$1"
@@ -55,6 +57,20 @@ for wanted in '*/scripts/startup/bl_ui' '*/scripts/modules/bpy' '*/datafiles/fon
   [[ -n "$found" ]] || { echo "::error::${wanted#\*/} is not in the app"; exit 1; }
   echo "Found ${found#$app/}"
 done
+
+if [[ -n "${3:-}" ]]; then
+  # Code inside the app first (libraries, Python modules), then the app with its entitlements.
+  find "$app" -type f \( -name '*.dylib' -o -name '*.so' \) -print0 |
+    xargs -0 -n 50 codesign --force --sign - --timestamp=none
+  find "$app" -depth -type d -name '*.framework' -print0 |
+    xargs -0 -n 20 codesign --force --sign - --timestamp=none
+  codesign --force --sign - --timestamp=none --entitlements "$3" "$app"
+  codesign --verify --strict "$app" || echo "::warning::codesign --verify found a problem in the signature"
+  entitlements="$(codesign -d --entitlements - "$app" 2>/dev/null)"
+  grep -q increased-memory-limit <<<"$entitlements" ||
+    { echo "::error::the app does not carry the memory entitlement"; echo "$entitlements"; exit 1; }
+  echo "Entitlements: $(grep -oE 'com\.apple\.[a-z.-]+' <<<"$entitlements" | sort -u | tr '\n' ' ')"
+fi
 
 stage="$(mktemp -d)"
 mkdir -p "$stage/Payload"
