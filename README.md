@@ -1,5 +1,7 @@
 # Blender for iPhone and iPad
 
+[![Build](https://github.com/ReiAyanami0/Blender-IOS/actions/workflows/build.yml/badge.svg)](https://github.com/ReiAyanami0/Blender-IOS/actions/workflows/build.yml)
+
 Blender itself, built as a native iOS app. It has the same interface as Blender on a
 computer, so everything you already know still works: the same menus, editors,
 shortcuts and Python add-ons. This is not a web page in an app and not a "lite"
