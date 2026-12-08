@@ -1,0 +1,155 @@
+# Builds Blender for iPhone and iPad on GitHub's Mac machines, and posts Blender.ipa (not
+# signed: it is signed while installing it, see README) on the "latest" release.
+#
+# Source: Blender's iOS port, pinned below; libraries: Blender's prebuilt iOS ones. The
+# build takes a few hours; a cache of compiled files (ccache) makes the next ones faster.
+name: Build Blender for iOS
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/build.yml, scripts/**, patches/**]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  BLENDER_REPO: https://github.com/salmazov/blender-ios.git
+  BLENDER_BRANCH: ios-new
+  BLENDER_REF: 2bc556e58e82eb3a801895f2cb1881c0267e5cd5
+  BUNDLE_ID: io.github.reiayanami0.blender
+  SRC: ${{ github.workspace }}/blender
+  BUILD: ${{ github.workspace }}/build
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 6G
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime,modules
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  build:
+    # Mac build time is only free for public repositories.
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-15 # Apple silicon: the build runs Blender tools built for the Mac
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Machine
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          test "$(uname -m)" = arm64
+          echo "$(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          df -h "$GITHUB_WORKSPACE"
+          brew install ccache git-lfs >/dev/null
+          cmake --version | head -n 1
+
+      - name: Get Blender's iOS source and libraries
+        run: bash scripts/get-source.sh "$SRC" && df -h "$GITHUB_WORKSPACE"
+
+      - name: Apply patches
+        run: |
+          shopt -s nullglob
+          for patch in patches/*.patch; do
+            echo "Applying $patch"
+            git -C "$SRC" apply --check "$GITHUB_WORKSPACE/$patch"
+            git -C "$SRC" apply "$GITHUB_WORKSPACE/$patch"
+          done
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.BLENDER_REF }}-${{ github.run_id }}
+          restore-keys: ccache-${{ env.BLENDER_REF }}-
+
+      - name: Configure
+        run: |
+          set -o pipefail
+          ios_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          ios_dev="$(dirname "$ios_sdk")"
+          cmake -G Xcode -S "$SRC" -B "$BUILD" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DWITH_APPLE_CROSSPLATFORM=ON \
+            -DAPPLE_TARGET_DEVICE=ios \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_FIND_ROOT_PATH="$ios_dev;$(dirname "$ios_dev");$SRC/lib/ios_arm64" \
+            -DCMAKE_XCODE_GENERATE_SCHEME=ON \
+            -DBLENDER_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            -DWITH_COMPILER_CCACHE=ON \
+            2>&1 | tee configure.log | grep -vE '^-- (Found|Looking|Performing|Check)' | tail -n 120
+          grep -E '^WITH_[A-Z_]+:BOOL=' "$BUILD/CMakeCache.txt" | sort > features.txt
+          echo "Turned on:"; grep '=ON' features.txt | sed 's/:BOOL=ON//' | tr '\n' ' '; echo
+
+      - name: Build (several hours the first time)
+        run: |
+          set -o pipefail
+          ccache -z >/dev/null
+          xcodebuild -project "$BUILD/Blender.xcodeproj" -scheme blender \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -jobs "$(sysctl -n hw.ncpu)" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build > build.log 2>&1 &
+          pid=$!
+          # A line every 5 minutes, so the log shows progress without the whole output.
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 300
+            echo "$(date -u +%H:%M) $(grep -c 'CompileC\|CompileSwift' build.log) files compiled, $(df -h "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}') free"
+          done
+          wait "$pid" && status=0 || status=$?
+          ccache -s | head -n 12 || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::xcodebuild failed ($status)"
+            grep -nE ' error: |error: |\*\* BUILD FAILED|Command .* failed' build.log | head -n 80
+            tail -n 120 build.log
+            exit "$status"
+          fi
+          tail -n 5 build.log
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: ccache-${{ env.BLENDER_REF }}-${{ github.run_id }}
+
+      - name: Make Blender.ipa
+        run: bash scripts/package-ipa.sh "$BUILD" dist/Blender.ipa
+
+      - name: Post Blender.ipa on the "latest" release
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(grep -E '^#define BLENDER_VERSION ' "$SRC/source/blender/blenkernel/BKE_blender_version.h" | awk '{print $3}')"
+          version="$((version / 100)).$((version % 100))"
+          {
+            echo "Blender $version for iPhone and iPad, built from Blender's iOS port."
+            echo
+            echo "**Needs iOS 26 or later.** \`Blender.ipa\` is not signed: sign it while installing it, as the README explains."
+            echo
+            echo "Built from [\`${BLENDER_REF:0:12}\`](https://github.com/salmazov/blender-ios/commit/$BLENDER_REF) of Blender's iOS port, with this repository at \`${GITHUB_SHA:0:12}\`."
+          } > notes.md
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/Blender.ipa --target "$GITHUB_SHA" \
+            --title "Blender $version for iPhone and iPad" --notes-file notes.md
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            configure.log
+            features.txt
+            build.log
+          if-no-files-found: ignore
+          retention-days: 14
