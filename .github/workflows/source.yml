@@ -1,0 +1,82 @@
+# Publishes the Blender source code the app is built from, as Blender-source.tar.xz on the
+# "source" release. The build downloads it from there, and it is the source code that goes
+# with the app under the GNU GPL. Run it by hand when moving to a newer Blender.
+name: Publish Blender's source
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Git repository of Blender's source with the iOS version
+        required: true
+      branch:
+        description: Branch that has the commit
+        required: true
+      commit:
+        description: Full commit to publish
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: ${{ inputs.repository }}
+      BRANCH: ${{ inputs.branch }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: Download the source
+        run: |
+          GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-checkout --depth 1 \
+            --single-branch --branch "$BRANCH" "$REPOSITORY" blender
+          git -C blender fetch --no-tags --depth 1 origin "$COMMIT"
+          test "$(git -C blender rev-parse FETCH_HEAD)" = "$COMMIT"
+          GIT_LFS_SKIP_SMUDGE=1 git -C blender checkout --quiet --detach FETCH_HEAD
+          git -C blender lfs install --local --skip-smudge
+          # Large files (icons, fonts, startup files): from Blender's server first.
+          git -C blender -c lfs.url=https://projects.blender.org/blender/blender.git/info/lfs lfs pull ||
+            echo "::warning::some large files are not on projects.blender.org"
+          git -C blender lfs pull
+          if git -C blender lfs ls-files | grep -q ' - '; then
+            echo "::error::some large files could not be downloaded"
+            git -C blender lfs ls-files | grep ' - ' | head -n 20
+            exit 1
+          fi
+
+      - name: Make the archive
+        run: |
+          cd blender
+          # The ready-made libraries the build needs, and their versions, from the source's
+          # own list of them: the build downloads them from Blender's server.
+          for lib in ios_arm64 macos_arm64; do
+            url="$(git config -f .gitmodules "submodule.lib/$lib.url")"
+            commit="$(git ls-tree HEAD "lib/$lib" | awk '{print $3}')"
+            [ -n "$url" ] && [ -n "$commit" ] || { echo "::error::lib/$lib is not in the source"; exit 1; }
+            echo "$lib $url $commit"
+          done > LIBRARIES.txt
+          cat LIBRARIES.txt
+          echo "$COMMIT" > SOURCE_COMMIT.txt
+          rm -rf .git
+          cd ..
+          tar -cf - blender | xz -T0 -6 > Blender-source.tar.xz
+          sha256sum Blender-source.tar.xz | tee SHA256SUMS
+          ls -lh Blender-source.tar.xz
+
+      - name: Post it on the "source" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(grep -E '^#define BLENDER_VERSION ' blender/source/blender/blenkernel/BKE_blender_version.h | awk '{print $3}')"
+          version="$((version / 100)).$((version % 100))"
+          {
+            echo "The source code of Blender $version, with its iOS version, that the app is built from."
+            echo "Blender is free software under the GNU General Public License, version 3 or later."
+            echo
+            echo "Source commit: \`$COMMIT\`. \`LIBRARIES.txt\` inside lists the ready-made libraries the build downloads from Blender's server."
+          } > notes.md
+          gh release delete source --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create source Blender-source.tar.xz SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest=false \
+            --title "Blender $version source code" --notes-file notes.md
