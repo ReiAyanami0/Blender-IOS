@@ -21,13 +21,17 @@ permissions:
 
 jobs:
   source:
-    runs-on: ubuntu-latest
+    # The Mac: on GitHub's Linux machines the download from Blender's server stalls.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     env:
+      GIT_TERMINAL_PROMPT: 0
       REPOSITORY: ${{ inputs.repository }}
       BRANCH: ${{ inputs.branch }}
       COMMIT: ${{ inputs.commit }}
     steps:
       - name: Download the source
+        timeout-minutes: 30
         run: |
           GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-checkout --depth 1 \
             --single-branch --branch "$BRANCH" "$REPOSITORY" blender
@@ -60,8 +64,8 @@ jobs:
           echo "$COMMIT" > SOURCE_COMMIT.txt
           rm -rf .git
           cd ..
-          tar -cf - blender | xz -T0 -6 > Blender-source.tar.xz
-          sha256sum Blender-source.tar.xz | tee SHA256SUMS
+          tar --options xz:threads=0 -cJf Blender-source.tar.xz blender
+          shasum -a 256 Blender-source.tar.xz | tee SHA256SUMS
           ls -lh Blender-source.tar.xz
 
       - name: Post it on the "source" release
