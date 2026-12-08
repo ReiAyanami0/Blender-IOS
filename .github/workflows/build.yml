@@ -162,7 +162,7 @@ jobs:
           key: ccache-${{ hashFiles('scripts/source.sha256') }}-${{ github.run_id }}
 
       - name: Make Blender.ipa
-        run: bash scripts/package-ipa.sh "$BUILD" dist/Blender.ipa
+        run: bash scripts/package-ipa.sh "$BUILD" dist/Blender.ipa "$SRC/release/ios/entitlements.plist"
 
       - name: Post Blender.ipa on the "latest" release
         if: github.ref_name == github.event.repository.default_branch
