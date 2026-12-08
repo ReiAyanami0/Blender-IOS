@@ -130,6 +130,9 @@ jobs:
           find "$(dirname "$SRC")/build_ios" -maxdepth 3 -type d -name bin -exec ls -l {} \; 2>/dev/null || true
 
       - name: Build (several hours the first time)
+        # GitHub stops a job after 6 hours. Stopping the build a little before leaves time
+        # to save what was compiled, so the next build carries on from there.
+        timeout-minutes: 290
         run: |
           set -o pipefail
           ccache -z >/dev/null 2>&1 || true
