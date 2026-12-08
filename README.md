@@ -81,7 +81,8 @@ Blender's interface:
    linked libraries, bundled Python scripts and fonts) and packs it as `Blender.ipa`.
 6. The `.ipa` is posted on the [latest release](../../releases/latest).
 
-A full build takes a few hours. Later builds reuse a compiler cache and are faster.
+The first build took about 2 hours 30 minutes on GitHub's 4-core Intel Mac. Later builds
+reuse a cache of compiled files and take about 45 minutes.
 
 To build it yourself you need a Mac with Xcode 26. On an Intel Mac, first run
 `scripts/intel-host-libs.sh blender host-libs "$(command -v python3.13)"` after
