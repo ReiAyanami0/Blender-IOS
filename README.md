@@ -69,8 +69,10 @@ The app is built from source on GitHub's Intel Mac machines by
 [`.github/workflows/build.yml`](.github/workflows/build.yml), with nothing changed in
 Blender's interface:
 
-1. [`scripts/get-source.sh`](scripts/get-source.sh) downloads the Blender iOS port
-   (Blender 5.2 with the iOS platform layer) and Blender's ready-made iOS libraries.
+1. [`scripts/get-source.sh`](scripts/get-source.sh) downloads Blender's source code
+   (Blender 5.2 with its iOS version) from this repository's
+   [source release](../../releases/tag/source), and Blender's ready-made libraries from
+   Blender's server.
 2. Any fixes in [`patches/`](patches) are applied.
 3. [`scripts/intel-host-libs.sh`](scripts/intel-host-libs.sh) prepares the Mac libraries
    for an Intel Mac. The build also compiles a few helper programs that run on the Mac
@@ -89,8 +91,6 @@ To build it yourself you need a Mac with Xcode 26. On an Intel Mac, first run
 `get-source.sh`.
 
 ```sh
-export BLENDER_REPO=https://github.com/salmazov/blender-ios.git
-export BLENDER_REF=2bc556e58e82eb3a801895f2cb1881c0267e5cd5
 scripts/get-source.sh blender
 ios_dev="$(dirname "$(xcrun --sdk iphoneos --show-sdk-path)")"
 cmake -G Xcode -S blender -B build -DCMAKE_SYSTEM_NAME=iOS \
