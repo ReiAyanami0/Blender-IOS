@@ -143,7 +143,7 @@ jobs:
           # A line every 5 minutes, so the log shows progress without the whole output.
           while kill -0 "$pid" 2>/dev/null; do
             sleep 300
-            echo "$(date -u +%H:%M) $(grep -c 'CompileC\|CompileSwift' build.log) files compiled, $(df -h "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}') free"
+            echo "$(date -u +%H:%M) UTC ($(TZ=Europe/Paris date +%H:%M) Paris): $(grep -c 'CompileC\|CompileSwift' build.log) files compiled, $(df -h "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}') free"
           done
           wait "$pid" && status=0 || status=$?
           ccache -s | head -n 12 || true
