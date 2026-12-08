@@ -1,14 +1,15 @@
 # Builds Blender for iPhone and iPad on GitHub's Mac machines, and posts Blender.ipa (not
 # signed: it is signed while installing it, see README) on the "latest" release.
 #
-# Source: Blender's iOS port, pinned below; libraries: Blender's prebuilt iOS ones. The
-# build takes a few hours; a cache of compiled files (ccache) makes the next ones faster.
+# Source: Blender's iOS port, pinned below; libraries: Blender's prebuilt iOS ones. It runs on
+# an Intel Mac (see scripts/intel-host-libs.sh). The build takes a few hours; a cache of
+# compiled files (ccache) makes the next ones faster.
 name: Build Blender for iOS
 
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/build.yml, scripts/**, patches/**]
+    paths: [.github/workflows/build.yml, 'scripts/**', 'patches/**']
   workflow_dispatch:
 
 permissions:
@@ -37,21 +38,35 @@ jobs:
   build:
     # Mac build time is only free for public repositories.
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-15 # Apple silicon: the build runs Blender tools built for the Mac
+    runs-on: macos-26-intel
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
 
       - name: Machine
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          # The newest Xcode 26 (iOS 26 SDK), leaving out betas.
+          xcode="$(ls -d /Applications/Xcode_26*.app | grep -iv beta | sort -V | tail -n 1)"
+          sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          test "$(uname -m)" = arm64
-          echo "$(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "$(uname -m), $(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
           df -h "$GITHUB_WORKSPACE"
-          brew install ccache git-lfs >/dev/null
           cmake --version | head -n 1
+          command -v git-lfs >/dev/null || brew install git-lfs
+          # ccache only speeds up later builds: go on without it if it cannot be installed.
+          if command -v ccache >/dev/null || brew install ccache >/dev/null 2>&1; then
+            ccache --version | head -n 1
+            echo "CCACHE_SWITCH=ON" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ccache could not be installed, building without it"
+            echo "CCACHE_SWITCH=OFF" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.13' # The version of Blender's Mac Python (lib/macos_arm64)
 
       - name: Get Blender's iOS source and libraries
         run: bash scripts/get-source.sh "$SRC" && df -h "$GITHUB_WORKSPACE"
@@ -64,6 +79,16 @@ jobs:
             git -C "$SRC" apply --check "$GITHUB_WORKSPACE/$patch"
             git -C "$SRC" apply "$GITHUB_WORKSPACE/$patch"
           done
+
+      - uses: actions/cache@v4
+        if: runner.arch == 'X64'
+        with:
+          path: host-libs
+          key: intel-host-libs-${{ hashFiles('scripts/intel-host-libs.sh') }}
+
+      - name: Intel versions of the Mac libraries
+        if: runner.arch == 'X64'
+        run: bash scripts/intel-host-libs.sh "$SRC" "$GITHUB_WORKSPACE/host-libs" "${{ steps.python.outputs.python-path }}"
 
       - uses: actions/cache/restore@v4
         with:
@@ -84,15 +109,30 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH="$ios_dev;$(dirname "$ios_dev");$SRC/lib/ios_arm64" \
             -DCMAKE_XCODE_GENERATE_SCHEME=ON \
             -DBLENDER_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
-            -DWITH_COMPILER_CCACHE=ON \
+            -DWITH_COMPILER_CCACHE="$CCACHE_SWITCH" \
             2>&1 | tee configure.log | grep -vE '^-- (Found|Looking|Performing|Check)' | tail -n 120
           grep -E '^WITH_[A-Z_]+:BOOL=' "$BUILD/CMakeCache.txt" | sort > features.txt
           echo "Turned on:"; grep '=ON' features.txt | sed 's/:BOOL=ON//' | tr '\n' ' '; echo
 
+      - name: Build the helper programs that run on the Mac
+        run: |
+          set -o pipefail
+          xcodebuild -project "$BUILD/Blender.xcodeproj" -target blender_cross_tools_compile \
+            -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build > tools.log 2>&1 \
+            && status=0 || status=$?
+          grep -E '^\[ *[0-9]+%\] (Built target|Linking)|warning: ignoring file' tools.log | tail -n 40 || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::the helper programs did not build ($status)"
+            grep -nE 'error:|Error [0-9]|Undefined symbols|CMake Error' -A 4 tools.log | head -n 120 || true
+            tail -n 80 tools.log
+            exit "$status"
+          fi
+          find "$(dirname "$SRC")/build_ios" -maxdepth 3 -type d -name bin -exec ls -l {} \; 2>/dev/null || true
+
       - name: Build (several hours the first time)
         run: |
           set -o pipefail
-          ccache -z >/dev/null
+          ccache -z >/dev/null 2>&1 || true
           xcodebuild -project "$BUILD/Blender.xcodeproj" -scheme blender \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -jobs "$(sysctl -n hw.ncpu)" \
@@ -109,7 +149,7 @@ jobs:
           ccache -s | head -n 12 || true
           if [ "$status" -ne 0 ]; then
             echo "::error::xcodebuild failed ($status)"
-            grep -nE ' error: |error: |\*\* BUILD FAILED|Command .* failed' build.log | head -n 80
+            grep -nE ' error: |error: |\*\* BUILD FAILED|Command .* failed' build.log | head -n 80 || true
             tail -n 120 build.log
             exit "$status"
           fi
@@ -150,6 +190,7 @@ jobs:
           path: |
             configure.log
             features.txt
+            tools.log
             build.log
           if-no-files-found: ignore
           retention-days: 14

@@ -52,22 +52,27 @@ Your `.blend` files are in the app's folder in the **Files** app.
 
 ## How it is built
 
-The app is built from source on GitHub's Mac machines by
+The app is built from source on GitHub's Intel Mac machines by
 [`.github/workflows/build.yml`](.github/workflows/build.yml), with nothing changed in
 Blender's interface:
 
 1. [`scripts/get-source.sh`](scripts/get-source.sh) downloads the Blender iOS port
    (Blender 5.2 with the iOS platform layer) and Blender's ready-made iOS libraries.
 2. Any fixes in [`patches/`](patches) are applied.
-3. CMake makes an Xcode project and `xcodebuild` compiles Blender for `iphoneos`
+3. [`scripts/intel-host-libs.sh`](scripts/intel-host-libs.sh) prepares the Mac libraries
+   for an Intel Mac. The build also compiles a few helper programs that run on the Mac
+   itself, and Blender 5 only ships Mac libraries for Apple chips.
+4. CMake makes an Xcode project and `xcodebuild` compiles Blender for `iphoneos`
    (arm64, iPhone and iPad).
-4. [`scripts/package-ipa.sh`](scripts/package-ipa.sh) checks the app (architecture,
+5. [`scripts/package-ipa.sh`](scripts/package-ipa.sh) checks the app (architecture,
    linked libraries, bundled Python scripts and fonts) and packs it as `Blender.ipa`.
-5. The `.ipa` is posted on the [latest release](../../releases/latest).
+6. The `.ipa` is posted on the [latest release](../../releases/latest).
 
 A full build takes a few hours. Later builds reuse a compiler cache and are faster.
 
-To build it yourself you need a Mac with Apple silicon and Xcode 26:
+To build it yourself you need a Mac with Xcode 26. On an Intel Mac, first run
+`scripts/intel-host-libs.sh blender host-libs "$(command -v python3.13)"` after
+`get-source.sh`.
 
 ```sh
 export BLENDER_REPO=https://github.com/salmazov/blender-ios.git
