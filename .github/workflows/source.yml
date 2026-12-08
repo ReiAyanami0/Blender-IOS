@@ -39,10 +39,18 @@ jobs:
           test "$(git -C blender rev-parse FETCH_HEAD)" = "$COMMIT"
           GIT_LFS_SKIP_SMUDGE=1 git -C blender checkout --quiet --detach FETCH_HEAD
           git -C blender lfs install --local --skip-smudge
+          curl -sS -o /dev/null --max-time 60 -w 'projects.blender.org: HTTP %{http_code} in %{time_total}s\n' \
+            https://projects.blender.org/ || echo "::warning::projects.blender.org does not answer"
+          # A line a minute with the large files' progress, to see a slow download from a stuck one.
+          export GIT_LFS_PROGRESS="$RUNNER_TEMP/lfs-progress"
+          (while sleep 60; do echo "$(date -u +%H:%M) $(tail -n 1 "$GIT_LFS_PROGRESS" 2>/dev/null)"; done) &
+          # limit <seconds> <command>: macOS has no `timeout`.
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           # Large files (icons, fonts, startup files): from Blender's server first.
-          git -C blender -c lfs.url=https://projects.blender.org/blender/blender.git/info/lfs lfs pull ||
-            echo "::warning::some large files are not on projects.blender.org"
-          git -C blender lfs pull
+          limit 1200 git -C blender -c lfs.url=https://projects.blender.org/blender/blender.git/info/lfs lfs pull ||
+            echo "::warning::not all large files came from projects.blender.org"
+          limit 600 git -C blender lfs pull || echo "::warning::the second download of large files stopped"
+          kill %1
           if git -C blender lfs ls-files | grep -q ' - '; then
             echo "::error::some large files could not be downloaded"
             git -C blender lfs ls-files | grep ' - ' | head -n 20
