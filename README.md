@@ -46,6 +46,28 @@ way (your files are kept). A paid Apple developer account makes it last a year.
 - **"This app cannot be installed because its integrity could not be verified"**: the
   download was cut short. Download `Blender.ipa` again.
 
+### If it closes while rendering a heavy scene
+
+iOS stops an app that uses more memory than it allows. The app asks iOS for its higher
+memory limit, but iOS only grants it if the Apple ID that signed the app has it turned on
+for this app, and Sideloadly does not do that.
+
+1. To see your limit, open the **Files** app, **On My iPhone → Blender → Blender-memory.txt**.
+   Each time Blender starts, or iOS warns it about memory, it writes a line there. A
+   `limit` of about 3,000 MB means the higher limit is not on.
+2. To turn it on with a free Apple ID: install the app with
+   [AltStore](https://altstore.io) 2.2 or later, which can ask Apple for it. Or keep the
+   install you have and use [GetMoreRam](https://github.com/LiveContainer/LiveContainer/discussions/388)
+   with the same Apple ID: **App IDs → Refresh →** pick Blender **→ Add Increased Memory
+   Limit**, then install Blender again.
+3. Meanwhile, a scene uses less memory with a smaller render size (**Output → Format →
+   %**) and smaller textures (**Render → Simplify → Texture Limit**).
+
+To tell a memory stop from a bug, look in **Settings → Privacy & Security → Analytics &
+Improvements → Analytics Data**: a recent `JetsamEvent` file means iOS stopped it for
+memory; a `Blender-…` file is a crash, which you can attach to a
+[bug report](../../issues/new?template=bug_report.md).
+
 ## Using it with your fingers
 
 The interface is the desktop one, and touch works like a laptop trackpad:
