@@ -172,14 +172,14 @@ jobs:
           version="$(grep -E '^#define BLENDER_VERSION ' "$SRC/source/blender/blenkernel/BKE_blender_version.h" | awk '{print $3}')"
           version="$((version / 100)).$((version % 100))"
           {
-            echo "Blender $version for iPhone and iPad, built from Blender's iOS port."
+            echo "Blender $version for iPhone and iPad."
             echo
             echo "**Needs iOS 26 or later.** \`Blender.ipa\` is not signed: sign it while installing it, as the README explains."
             echo
-            echo "Built from [\`${BLENDER_REF:0:12}\`](https://github.com/salmazov/blender-ios/commit/$BLENDER_REF) of Blender's iOS port, with this repository at \`${GITHUB_SHA:0:12}\`."
+            echo "Built with this repository at \`${GITHUB_SHA:0:12}\`, from [Blender's source code](https://github.com/$GITHUB_REPOSITORY/releases/tag/source) (\`$(cat "$SRC/SOURCE_COMMIT.txt" | cut -c1-12)\`), under the GNU GPL."
           } > notes.md
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/Blender.ipa --target "$GITHUB_SHA" \
+          gh release create latest dist/Blender.ipa --target "$GITHUB_SHA" --latest \
             --title "Blender $version for iPhone and iPad" --notes-file notes.md
 
       - name: Keep the logs
