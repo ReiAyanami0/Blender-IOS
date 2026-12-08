@@ -35,6 +35,17 @@ Apple ID can sign an app for your own device.
 With a free Apple ID the app stops opening after 7 days: install it again the same
 way (your files are kept). A paid Apple developer account makes it last a year.
 
+### If it does not open
+
+- **"Untrusted Developer"**: trust your Apple ID in **Settings → General → VPN & Device
+  Management** (step 4).
+- **"Developer Mode Required"**: turn it on in **Settings → Privacy & Security**, then
+  restart the device.
+- **It opened before, and now it closes right away**: the 7 days of a free Apple ID are
+  over. Install it again; your files are kept.
+- **"This app cannot be installed because its integrity could not be verified"**: the
+  download was cut short. Download `Blender.ipa` again.
+
 ## Using it with your fingers
 
 The interface is the desktop one, and touch works like a laptop trackpad:
