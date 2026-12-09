@@ -1,0 +1,114 @@
+diff --git a/source/blender/gpu/GPU_pass.hh b/source/blender/gpu/GPU_pass.hh
+index 27bad74..255d100 100644
+--- a/source/blender/gpu/GPU_pass.hh
++++ b/source/blender/gpu/GPU_pass.hh
+@@ -47,6 +47,11 @@ uint64_t GPU_pass_compilation_timestamp(GPUPass *pass);
+ void GPU_pass_cache_init();
+ void GPU_pass_cache_update();
+ void GPU_pass_cache_wait_for_all();
++/**
++ * Free every pass that no material uses, at the next #GPU_pass_cache_update instead of after
++ * the usual delay. Safe to call from any thread, for instance when the system is short of memory.
++ */
++void GPU_pass_cache_collect_unused();
+ void GPU_pass_cache_free();
+ 
+ }  // namespace blender
+diff --git a/source/blender/gpu/intern/gpu_pass.cc b/source/blender/gpu/intern/gpu_pass.cc
+index 5efbc60..3bcd4e3 100644
+--- a/source/blender/gpu/intern/gpu_pass.cc
++++ b/source/blender/gpu/intern/gpu_pass.cc
+@@ -21,6 +21,7 @@
+ #include "GPU_vertex_format.hh"
+ #include "gpu_codegen.hh"
+ 
++#include <atomic>
+ #include <mutex>
+ #include <string>
+ 
+@@ -218,6 +219,8 @@ class GPUPassCache {
+ 
+   Map<uint32_t, std::unique_ptr<GPUPass>> passes_[GPU_MAT_ENGINE_MAX][2 /*is_optimization_pass*/];
+   std::mutex mutex_;
++  /** Set by #request_collect_unused, read and cleared by the next #update. */
++  std::atomic<bool> collect_unused_now_ = false;
+ 
+  public:
+   ~GPUPassCache()
+@@ -265,6 +268,16 @@ class GPUPassCache {
+ 
+     double timestamp = BLI_time_now_seconds();
+ 
++    /* After #request_collect_unused, passes that nothing uses are freed now instead of after
++     * their delay. Passes in use are kept whatever the request. */
++    const bool collect_unused_now = collect_unused_now_.exchange(false);
++    auto should_free = [&](const std::unique_ptr<GPUPass> &pass, const float gc_collect_rate) {
++      if (collect_unused_now && pass->refcount == 0) {
++        return pass->should_gc(0.0f, timestamp);
++      }
++      return pass->should_gc(gc_collect_rate, timestamp);
++    };
++
+     /* Base Passes. */
+     for (auto &engine_passes : passes_) {
+       for (std::unique_ptr<GPUPass> &pass : engine_passes[false].values()) {
+@@ -272,7 +285,7 @@ class GPUPassCache {
+       }
+ 
+       engine_passes[false].remove_if(
+-          [&](auto item) { return item.value->should_gc(gc_collect_rate_, timestamp); });
++          [&](auto item) { return should_free(item.value, gc_collect_rate_); });
+     }
+ 
+     /* Optimization Passes */
+@@ -281,12 +294,16 @@ class GPUPassCache {
+         pass->update(timestamp);
+       }
+ 
+-      engine_passes[true].remove_if([&](auto item) {
+-        return item.value->should_gc(optimization_gc_collect_rate_, timestamp);
+-      });
++      engine_passes[true].remove_if(
++          [&](auto item) { return should_free(item.value, optimization_gc_collect_rate_); });
+     }
+   }
+ 
++  void request_collect_unused()
++  {
++    collect_unused_now_ = true;
++  }
++
+   std::mutex &get_mutex()
+   {
+     return mutex_;
+@@ -321,6 +338,13 @@ void GPU_pass_cache_wait_for_all()
+   g_cache->update();
+ }
+ 
++void GPU_pass_cache_collect_unused()
++{
++  if (g_cache) {
++    g_cache->request_collect_unused();
++  }
++}
++
+ void GPU_pass_cache_free()
+ {
+   MEM_SAFE_DELETE(g_cache);
+diff --git a/source/blender/windowmanager/intern/wm_ios_bridge.cc b/source/blender/windowmanager/intern/wm_ios_bridge.cc
+index 91ee649..26f7a05 100644
+--- a/source/blender/windowmanager/intern/wm_ios_bridge.cc
++++ b/source/blender/windowmanager/intern/wm_ios_bridge.cc
+@@ -82,8 +82,10 @@ void WM_ios_reduce_memory(void *ghost_context)
+   /* Free unused GPU textures cached by images. */
+   blender::BKE_image_free_unused_gpu_textures();
+ 
+-  /* Free stale compiled shader passes. */
+-  blender::GPU_pass_cache_free();
++  /* Free the compiled shader passes that no material uses, at the next redraw. Freeing the whole
++   * cache here (#GPU_pass_cache_free) left it deleted while Blender kept drawing and rendering,
++   * and the next redraw crashed. */
++  blender::GPU_pass_cache_collect_unused();
+ }
+ 
+ }  /* extern "C" */
