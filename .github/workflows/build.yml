@@ -71,10 +71,15 @@ jobs:
       - name: Apply patches
         run: |
           shopt -s nullglob
+          # The source folder is not a git repository, but it is inside this one: keep git from
+          # finding this repository, where `git apply` would silently skip every file.
+          export GIT_CEILING_DIRECTORIES="$GITHUB_WORKSPACE"
           for patch in patches/*.patch; do
             echo "Applying $patch"
             git -C "$SRC" apply --check "$GITHUB_WORKSPACE/$patch"
             git -C "$SRC" apply "$GITHUB_WORKSPACE/$patch"
+            git -C "$SRC" apply --reverse --check "$GITHUB_WORKSPACE/$patch" ||
+              { echo "::error::$patch did not change the source"; exit 1; }
           done
 
       - uses: actions/cache@v4
